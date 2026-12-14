@@ -176,6 +176,15 @@ class AdaptiveDataUpdateCoordinator(DataUpdateCoordinator[AdaptiveCoverData]):
 
         self._cached_options = None
 
+    @property
+    def curtain_policy(self):
+        if not self.config_entry.options.get("position_entity"):
+            return None
+        if getattr(self, "_curtain_policy", None) is None:
+            from .curtain_policy import CurtainPolicy
+            self._curtain_policy = CurtainPolicy(self)
+        return self._curtain_policy
+
     async def async_config_entry_first_refresh(self) -> None:
         """Config entry first refresh."""
         self.first_refresh = True
@@ -307,6 +316,15 @@ class AdaptiveDataUpdateCoordinator(DataUpdateCoordinator[AdaptiveCoverData]):
             and self._end_time > self._scheduled_time
         ):
             await self.async_timed_end_time()
+
+        if self.curtain_policy is not None:
+            if self.cover_state_change:
+                await self.curtain_policy.cover_changed(self.state_change_data)
+            await self.curtain_policy.reconcile()
+            self.state_change = False
+            self.cover_state_change = False
+            self.first_refresh = False
+            self.timed_refresh = False
 
         if self.state_change:
             await self.async_handle_state_change(state, options)
@@ -447,10 +465,16 @@ class AdaptiveDataUpdateCoordinator(DataUpdateCoordinator[AdaptiveCoverData]):
 
     async def async_set_position(self, entity, state: int):
         """Call service to set cover position."""
+        if self.curtain_policy is not None:
+            await self.curtain_policy.reconcile()
+            return
         await self.async_set_manual_position(entity, state)
 
     async def async_set_manual_position(self, entity, state):
         """Call service to set cover position."""
+        if self.curtain_policy is not None:
+            await self.curtain_policy.manual_move(entity, state)
+            return
         if self.check_position(entity, state):
             service = SERVICE_SET_COVER_POSITION
             service_data = {}
@@ -847,6 +871,8 @@ class AdaptiveDataUpdateCoordinator(DataUpdateCoordinator[AdaptiveCoverData]):
             self.climate_state,
             self._switch_mode,
         )
+        if self.curtain_policy is not None:
+            return self.curtain_policy.display_target()
         if self._switch_mode:
             state = self.climate_state
         else:

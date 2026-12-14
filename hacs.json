@@ -1,1 +1,8 @@
-{"name": "Adaptive Cover", "content_in_root": false, "render_readme": true, "filename": "adaptive_cover.zip"}
+{
+  "name": "Adaptive Cover \u2014 measured-light curtains",
+  "content_in_root": false,
+  "render_readme": true,
+  "filename": "adaptive_cover.zip",
+  "homeassistant": "2026.12.2",
+  "zip_release": true
+}

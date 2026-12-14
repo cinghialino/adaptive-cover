@@ -2,7 +2,8 @@
   "domain": "adaptive_cover",
   "name": "Adaptive Cover",
   "codeowners": [
-    "@basbruss"
+    "@basbruss",
+    "@cinghialino"
   ],
   "config_flow": true,
   "dependencies": [
@@ -13,11 +14,11 @@
     "sensor",
     "weather"
   ],
-  "documentation": "https://github.com/basbruss/adaptive-cover",
+  "documentation": "https://github.com/cinghialino/adaptive-cover",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/basbruss/adaptive-cover/issues",
+  "issue_tracker": "https://github.com/cinghialino/adaptive-cover/issues",
   "requirements": [
     "pandas"
   ],
-  "version": "2.25.0"
+  "version": "2.25.1"
 }

@@ -22,6 +22,7 @@ def _make_coord(entities: list[str], position: int = 50) -> MagicMock:
     coord.entities = entities
     coord.control_toggle = True
     coord.security_toggle = False
+    coord.curtain_policy = None
     coord.async_refresh = AsyncMock()
     coord.async_set_position = AsyncMock()
     coord.async_set_manual_position = AsyncMock()

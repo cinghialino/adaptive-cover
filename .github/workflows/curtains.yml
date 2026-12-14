@@ -1,0 +1,20 @@
+name: Curtain regression checks
+on:
+  push:
+    branches: [maintained]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m compileall -q custom_components/adaptive_cover
+      - run: python tests/test_policy.py
+      - run: python tests/test_adapter.py
+      - run: python scripts/build_release.py

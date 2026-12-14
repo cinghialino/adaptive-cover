@@ -162,6 +162,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if entity is not None:
             _entities.append(entity)
 
+    for key in ("position_entity", "manual_timer", "opening_presence_entity"):
+        if entry.options.get(key):
+            _entities.append(entry.options[key])
+    _entities.extend(entry.options.get("pause_entities", []))
+
     entry.async_on_unload(
         async_track_state_change_event(
             hass,

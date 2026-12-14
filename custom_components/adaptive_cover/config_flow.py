@@ -314,6 +314,14 @@ WEATHER_OPTIONS = vol.Schema(
 
 AUTOMATION_CONFIG = vol.Schema(
     {
+        vol.Optional("position_entity"): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+        vol.Optional("pause_entities", default=[]): selector.EntitySelector(selector.EntitySelectorConfig(domain="input_boolean", multiple=True)),
+        vol.Optional("manual_timer"): selector.EntitySelector(selector.EntitySelectorConfig(domain="timer")),
+        vol.Optional("opening_presence_entity"): selector.EntitySelector(selector.EntitySelectorConfig(domain="person")),
+        vol.Optional(CONF_PRESENCE_ENTITY): selector.EntitySelector(selector.EntitySelectorConfig(domain=["zone", "binary_sensor", "input_boolean", "device_tracker"])),
+        vol.Optional(CONF_LUX_ENTITY): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="illuminance")),
+        vol.Optional("morning_time", default="08:00:00"): selector.TimeSelector(),
+        vol.Optional("morning_position", default=10): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=100, mode="box")),
         vol.Required(CONF_DELTA_POSITION, default=1): selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=1, max=90, step=1, mode="slider", unit_of_measurement="%"
@@ -604,6 +612,7 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 CONF_SENSOR_TYPE: self.type_blind,
             },
             options={
+                **{key: self.config[key] for key in ("position_entity", "pause_entities", "manual_timer", "opening_presence_entity", "morning_time", "morning_position") if key in self.config},
                 CONF_MODE: self.mode,
                 CONF_AZIMUTH: self.config.get(CONF_AZIMUTH),
                 CONF_HEIGHT_WIN: self.config.get(CONF_HEIGHT_WIN),

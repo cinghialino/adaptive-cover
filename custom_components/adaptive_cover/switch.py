@@ -7,8 +7,9 @@ from typing import Any
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -188,12 +189,18 @@ class AdaptiveCoverSwitch(
         """Name of the entity."""
         return f"{self._switch_name} {self._name}"
 
+    @property
+    def is_on(self):
+        return bool(getattr(self.coordinator, self._key))
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         self.coordinator.logger.debug("Turning on")
         self._attr_is_on = True
         setattr(self.coordinator, self._key, True)
-        if self._key == "control_toggle" and kwargs.get("added") is not True:
+        if self._key == "control_toggle" and kwargs.get("added") is not True and self.coordinator.curtain_policy is not None:
+            await self.coordinator.curtain_policy.resume()
+        if self._key == "control_toggle" and kwargs.get("added") is not True and self.coordinator.curtain_policy is None:
             for entity in self.coordinator.entities:
                 if (
                     not self.coordinator.manager.is_cover_manual(entity)
@@ -244,7 +251,7 @@ class AdaptiveControlAllSwitch(SwitchEntity):
     """
 
     _attr_has_entity_name = False
-    _attr_name = "Les volets"
+    _attr_name = "Automatic control"
     _attr_should_poll = True
     _attr_icon = "mdi:auto-mode"
 
@@ -258,6 +265,18 @@ class AdaptiveControlAllSwitch(SwitchEntity):
             name="All Blinds",
             manufacturer="Adaptive Cover",
         )
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.bus.async_listen("state_changed", self._entry_changed))
+
+    @callback
+    def _entry_changed(self, event):
+        entity = event.data.get("entity_id", "")
+        if entity.startswith("switch."):
+            entry = er.async_get(self.hass).async_get(entity)
+            if entry and entry.platform == DOMAIN and entry.config_entry_id != self._config_entry.entry_id:
+                self.async_write_ha_state()
 
     @property
     def is_on(self) -> bool:
@@ -276,6 +295,8 @@ class AdaptiveControlAllSwitch(SwitchEntity):
             if manager is not None:
                 for entity_id in getattr(coord, "entities", None) or ():
                     manager.reset(entity_id)
+            if coord.curtain_policy is not None:
+                await coord.curtain_policy.resume()
             await coord.async_refresh()
         self.async_write_ha_state()
 
@@ -307,7 +328,7 @@ class AdaptiveSecurityAllSwitch(SwitchEntity):
     """
 
     _attr_has_entity_name = False
-    _attr_name = "Sécurité volets"  # Alexa: "active / désactive la sécurité des volets"
+    _attr_name = "Security mode"  # Alexa: "active / désactive la sécurité des volets"
     _attr_should_poll = True
     _attr_icon = "mdi:shield-home"
 
@@ -327,6 +348,18 @@ class AdaptiveSecurityAllSwitch(SwitchEntity):
         for coord in iter_regular_coordinators(self.hass):
             if coord.config_entry.options.get(CONF_PRESENCE_ENTITY):
                 yield coord
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.bus.async_listen("state_changed", self._entry_changed))
+
+    @callback
+    def _entry_changed(self, event):
+        entity = event.data.get("entity_id", "")
+        if entity.startswith("switch."):
+            entry = er.async_get(self.hass).async_get(entity)
+            if entry and entry.platform == DOMAIN and entry.config_entry_id != self._config_entry.entry_id:
+                self.async_write_ha_state()
 
     @property
     def is_on(self) -> bool:

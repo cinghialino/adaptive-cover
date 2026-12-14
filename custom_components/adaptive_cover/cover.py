@@ -27,9 +27,10 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -147,28 +148,40 @@ class AdaptiveCoverEntry(
     @property
     def current_cover_position(self) -> int | None:
         """Adaptive position calculated by the coordinator (0-100)."""
-        try:
-            return int(self.coordinator.data.states["state"])
-        except (TypeError, ValueError, KeyError):
-            return None
+        positions = []
+        for entity in self.coordinator.entities:
+            state = self.hass.states.get(entity)
+            if state is not None and state.state not in ("unknown", "unavailable"):
+                value = state.attributes.get("current_position")
+                if isinstance(value, (int, float)):
+                    positions.append(value)
+        return round(sum(positions) / len(positions)) if positions else None
 
     @property
     def is_closed(self) -> bool | None:
         """True when the adaptive position is 0 %."""
-        pos = self.current_cover_position
-        return None if pos is None else pos == 0
+        states = [self.hass.states.get(e) for e in self.coordinator.entities]
+        if not states or any(s is None or s.state in ("unknown", "unavailable") for s in states):
+            return None
+        return all(s.state == "closed" or s.attributes.get("is_closed") is True or s.attributes.get("current_position") == 0 for s in states)
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open all covers in this entry (manual)."""
         LOGGER.debug("AdaptiveCoverEntry: open → 100 %%")
+        if self._coordinator.curtain_policy is not None:
+            await self._coordinator.curtain_policy.manual_group(100)
+            return
         for entity_id in self._coordinator.entities:
             await self._coordinator.async_set_position(entity_id, 100)
 
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close all covers in this entry (manual)."""
         LOGGER.debug("AdaptiveCoverEntry: close → 0 %%")
+        if self._coordinator.curtain_policy is not None:
+            await self._coordinator.curtain_policy.manual_group(0)
+            return
         for entity_id in self._coordinator.entities:
             await self._coordinator.async_set_position(entity_id, 0)
 
@@ -176,11 +189,19 @@ class AdaptiveCoverEntry(
         """Move all covers in this entry to a specific position (manual)."""
         position = int(kwargs.get(ATTR_POSITION, 100))
         LOGGER.debug("AdaptiveCoverEntry: set position %d %%", position)
+        if self._coordinator.curtain_policy is not None:
+            await self._coordinator.curtain_policy.manual_group(position)
+            return
         for entity_id in self._coordinator.entities:
             await self._coordinator.async_set_position(entity_id, position)
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
-        """No-op — individual covers handle their own stop."""
+        """Forward stop to the assigned physical motors."""
+        if self._coordinator.curtain_policy is not None:
+            await self._coordinator.curtain_policy.stop()
+            return
+        for entity in self._coordinator.entities:
+            await self.hass.services.async_call("cover", "stop_cover", {"entity_id": entity}, blocking=True)
 
 
 def _iter_coordinators(hass: HomeAssistant):
@@ -223,7 +244,7 @@ class AdaptiveCoverAll(CoverEntity):
         | CoverEntityFeature.STOP
         | CoverEntityFeature.SET_POSITION
     )
-    _attr_name = "Les volets"  # Alexa: "ouvre / ferme les volets"
+    _attr_name = "Blinds"  # Alexa: "ouvre / ferme les volets"
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Tie this entity to the hub config entry's own device."""
@@ -235,6 +256,20 @@ class AdaptiveCoverAll(CoverEntity):
             name="All Blinds",
             manufacturer="Adaptive Cover",
         )
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.bus.async_listen("state_changed", self._physical_changed))
+
+    @callback
+    def _physical_changed(self, event):
+        entity = event.data.get("entity_id", "")
+        if entity.startswith("cover.") and entity in self._all_cover_ids():
+            self.async_write_ha_state()
+        elif entity.startswith("switch."):
+            entry = er.async_get(self.hass).async_get(entity)
+            if entry and entry.platform == DOMAIN and entry.config_entry_id != self._config_entry.entry_id:
+                self.async_write_ha_state()
 
     # ------------------------------------------------------------------
     # Internal helpers — single pass over hass.states, no recomputation.
@@ -258,7 +293,7 @@ class AdaptiveCoverAll(CoverEntity):
         positions: list[int] = []
         for entity_id in self._all_cover_ids():
             state = states.get(entity_id)
-            if state is None:
+            if state is None or state.state in ("unknown", "unavailable"):
                 continue
             pos = state.attributes.get("current_position")
             if pos is None:
@@ -276,10 +311,10 @@ class AdaptiveCoverAll(CoverEntity):
     @property
     def is_closed(self) -> bool | None:
         """True when every known cover is fully closed (position == 0)."""
-        positions = self._collect_positions()
-        if not positions:
+        states = [self.hass.states.get(e) for e in self._all_cover_ids()]
+        if not states or any(s is None or s.state in ("unknown", "unavailable") for s in states):
             return None
-        return all(p == 0 for p in positions)
+        return all(s.state == "closed" or s.attributes.get("is_closed") is True or s.attributes.get("current_position") == 0 for s in states)
 
     @property
     def current_cover_position(self) -> int | None:
@@ -333,11 +368,21 @@ class AdaptiveCoverAll(CoverEntity):
         await self._move_all(position)
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
-        """No-op — individual covers handle their own stop."""
+        """Forward stop to every physical motor."""
+        for coord in _iter_coordinators(self.hass):
+            if coord.curtain_policy is not None:
+                await coord.curtain_policy.stop()
+            else:
+                for entity in coord.entities:
+                    await self.hass.services.async_call("cover", "stop_cover", {"entity_id": entity}, blocking=True)
+        self.async_write_ha_state()
 
     async def _move_all(self, position: int) -> None:
         """Mark every cover as manual then move it to ``position``."""
         for coord in _iter_coordinators(self.hass):
+            if coord.curtain_policy is not None:
+                await coord.curtain_policy.manual_group(position)
+                continue
             manager = getattr(coord, "manager", None)
             entities = getattr(coord, "entities", None) or ()
             for entity_id in entities:

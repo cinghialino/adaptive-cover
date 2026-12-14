@@ -59,8 +59,8 @@ class AdaptiveCoverScene(Scene):
     _attr_has_entity_name = False  # full name set directly — no device prefix in Alexa
 
     _NAMES = {
-        "all_open":   "Volets ouverts",   # Alexa: "allume Volets ouverts"
-        "all_closed": "Volets fermés",    # Alexa: "allume Volets fermés"
+        "all_open":   "Open blinds",   # Alexa: "allume Volets ouverts"
+        "all_closed": "Close blinds",    # Alexa: "allume Volets fermés"
     }
 
     def __init__(
@@ -83,6 +83,9 @@ class AdaptiveCoverScene(Scene):
         position = 100 if self._mode == "all_open" else 0
         LOGGER.debug("AdaptiveCoverScene: activating '%s' → %d%%", self._mode, position)
         for coord in iter_regular_coordinators(self.hass):
-            for entity_id in getattr(coord, "entities", None) or ():
-                await coord.async_set_position(entity_id, position)
+            if coord.curtain_policy is not None:
+                await coord.curtain_policy.manual_group(position)
+            else:
+                for entity_id in getattr(coord, "entities", None) or ():
+                    await coord.async_set_position(entity_id, position)
             await coord.async_refresh()
